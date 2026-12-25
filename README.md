@@ -91,3 +91,7 @@ El botón *Atajos* muestra todas las teclas. El método creativo está en [DIREC
 | `npm start` | Compila y abre la ventana de escritorio |
 
 `src/model.js` define los datos y el muestreo por fotograma. `camera.js`, `analyze.js` y `prompt.js` son lógica pura. `build.js` define el formato de piezas que escriben los LLM y la perspectiva; `electron/ia.cjs` los ejecuta sin herramientas. `electron/video.cjs` contiene los conectores de video y `src/video.js` sus pantallas. `rig.js` es el esqueleto, `body.js` la malla low poly y `skin.js` la viste con la foto. `stage.js` renderiza y `export.js` codifica fotograma a fotograma.
+
+## Licencia
+
+[MIT](LICENSE).

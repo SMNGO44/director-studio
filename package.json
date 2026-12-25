@@ -1,6 +1,7 @@
 {
   "name": "director-studio",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "build": "node build.cjs",
     "test": "node --test tests/core.test.mjs tests/video.test.mjs",
