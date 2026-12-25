@@ -1,0 +1,25 @@
+# Solo se sube lo que está en esta lista.
+/*
+!/.gitignore
+!/build.cjs
+!/Director.cmd
+!/Director.html
+!/DIRECTRICES.md
+!/README.md
+!/package.json
+!/package-lock.json
+!/electron/
+!/src/
+!/tests/
+
+# Nunca, en ninguna carpeta
+node_modules/
+.env*
+*.log
+*.director
+*.mp4
+*.png
+*.jpg
+*.zip
+cuentas.json
+credentials.json

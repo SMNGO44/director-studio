@@ -1,0 +1,24 @@
+{
+  "name": "director-studio",
+  "private": true,
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node --test tests/core.test.mjs tests/video.test.mjs",
+    "e2e": "npm run build && node tests/e2e.mjs",
+    "start": "npm run build && electron ."
+  },
+  "dependencies": {
+    "@higgsfield/cli": "^1.2.5",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "mediabunny": "^1.66.8",
+    "playwright": "^1.66.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2"
+  },
+  "type": "module",
+  "version": "1.0.0",
+  "main": "electron/main.cjs"
+}
