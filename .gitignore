@@ -1,6 +1,7 @@
 # Solo se sube lo que está en esta lista.
 /*
 !/.gitignore
+!/.gitattributes
 !/build.cjs
 !/Director.cmd
 !/Director.html

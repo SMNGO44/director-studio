@@ -4,11 +4,7 @@ Estudio de dirección 3D para películas hechas con IA. Montas una maqueta, diri
 
 ## Instalar
 
-Solo la primera vez, para usar la app de escritorio en Windows. Necesitas [Node.js](https://nodejs.org) y conexión a internet. En la carpeta del proyecto:
-
-```
-npm install
-```
+La app de escritorio funciona en Windows y necesita [Node.js](https://nodejs.org). Abre `Director.cmd`: la primera vez descarga lo que falta y puede tardar unos minutos.
 
 La versión de navegador no necesita instalación.
 
