@@ -7,6 +7,7 @@ import { FPS, LIGHTING, LIGHT_TYPES, RAD, isSet, anchor, isBackdrop, isPerson, h
 import { BUILD } from './proxies.js';
 import { buildBody, solidGeometry } from './body.js';
 import { buildGeometry } from './build.js';
+import { wearParts } from './kit.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { applyPose } from './rig.js';
@@ -69,8 +70,8 @@ export class Stage {
   build(o) {
     const group = new T.Group(), inner = new T.Group(); group.add(inner); let extra = {};
     if (o.type === 'image') this.buildImage(inner, o);
-    else if (o.type === 'build') { const m = new T.Mesh(buildGeometry(o.parts, o.white, o.isSet), new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, side: T.DoubleSide })); m.castShadow = m.receiveShadow = true; m.userData.keep = m.userData.toned = true; inner.add(m); }
-    else if (o.type === 'human') extra = { rig: buildBody(inner, o, !o.white && o.skin && o.finish !== 'plano' && this.assets.has(o.skin) ? this.texture(o.skin) : null) };
+    else if (o.type === 'build') { const m = new T.Mesh(buildGeometry(o.parts, o.white, o.isSet), new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, side: T.DoubleSide })); m.castShadow = !o.shell; m.receiveShadow = true; m.userData.keep = m.userData.toned = true; inner.add(m); }
+    else if (o.type === 'human') { extra = { rig: buildBody(inner, o, !o.white && o.skin && o.finish !== 'plano' && this.assets.has(o.skin) ? this.texture(o.skin) : null) }; for (const [bone, parts] of wearParts(o.body?.wear)) { const m = new T.Mesh(buildGeometry(parts, o.white), new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 })); m.castShadow = m.receiveShadow = true; m.userData.keep = m.userData.toned = true; extra.rig[bone].add(m); } }
     else if (o.type === 'model') {
       const m = this.models.get(o.asset);
       if (m) { const s = cloneSkinned(m.scene), k = o.size[1] / (m.size[1] || 1), w = new T.Group(); w.position.set(...m.off); w.add(s); inner.scale.setScalar(k); inner.add(w); s.traverse(x => { if (x.isMesh) { x.castShadow = x.receiveShadow = true; x.material = Array.isArray(x.material) ? x.material.map(y => y.clone()) : x.material.clone(); if (x.isSkinnedMesh) x.frustumCulled = false; } }); if (m.clips.length) { const mixer = new T.AnimationMixer(s), clip = m.clips.find(c => c.name === o.clip) || (o.clip === '' ? null : m.clips[0]); if (clip) mixer.clipAction(clip).play(); extra = { mixer: clip && mixer }; } }
@@ -183,6 +184,13 @@ export class Stage {
     this.shoot(p, shot, camera, f, w, h, opt); const T8 = this.rt('c', w, h, { depthBuffer: false }), R = this.r; this.out.m.uniforms.flip.value = 1; R.setScissorTest(false); R.setRenderTarget(T8); R.render(this.out.s, this.flat);
     const px = new Uint8Array(w * h * 4); R.readRenderTargetPixels(T8, 0, 0, w, h, px); R.setRenderTarget(null);
     const c = target || document.createElement('canvas'); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } c.getContext('2d', { willReadFrequently: true }).putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0); return c;
+  }
+  // Miniatura de un elemento suelto, sin tocar la escena abierta.
+  thumb(o, w, h) {
+    const n = this.build(o), s = new T.Scene(), k = new T.DirectionalLight('#fff', 2.6), c = new T.PerspectiveCamera(26, w / h, 0.01, 5000), R = this.r; k.position.set(3, 5, 4); s.background = new T.Color('#26282c'); s.add(new T.HemisphereLight('#fff', '#777', 1.5), k, n.group); if (n.rig) applyPose(n.rig, poseAt(o, 0), 0, 0, o.size[1], null); s.updateMatrixWorld(true);
+    const b = new T.Box3().setFromObject(n.group, true); if (b.isEmpty()) b.set(new T.Vector3(-0.5, 0, -0.5), new T.Vector3(0.5, 1, 0.5)); const m = b.getCenter(new T.Vector3()), r = b.getSize(new T.Vector3()).length() / 2, d = (r / Math.sin(13 * RAD)) * 0.86; c.position.copy(m).add(new T.Vector3(0.62, 0.38, 0.8).normalize().multiplyScalar(d)); for (let i = 0; i < 3; i++) { c.lookAt(m); c.updateMatrixWorld(); let q = 0; for (const X of [b.min.x, b.max.x]) for (const Y of [b.min.y, b.max.y]) for (const Z of [b.min.z, b.max.z]) { const v = new T.Vector3(X, Y, Z).project(c); q = Math.max(q, Math.abs(v.x), Math.abs(v.y)); } c.position.sub(m).multiplyScalar(q / 0.92).add(m); } c.lookAt(m); c.updateMatrixWorld();
+    const t = this.rt('thumb', w, h, { samples: 4, colorSpace: T.SRGBColorSpace }), px = new Uint8Array(w * h * 4); R.setScissorTest(false); R.setRenderTarget(t); R.clear(); R.render(s, c); R.readRenderTargetPixels(t, 0, 0, w, h, px); R.setRenderTarget(null); this.dispose(n);
+    const e = document.createElement('canvas'); e.width = w; e.height = h; const x = e.getContext('2d'), im = x.createImageData(w, h); for (let y = 0; y < h; y++) im.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); x.putImageData(im, 0, 0); return e;
   }
   // Vista libre del estudio con ayudas visibles.
   studio(p, shot, f, cam, x, y, w, h) {

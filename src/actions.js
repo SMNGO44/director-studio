@@ -7,6 +7,7 @@ import * as B from './build.js';
 import { sceneGLB } from './glb.js';
 import { slug } from './prompt.js';
 import * as AI from './ai.js';
+import { KIT, STARTS, kitParts, outfit } from './kit.js';
 import * as SK from './skin.js';
 import { bodyOf, mirror, skeleton } from './rig.js';
 import { BACK, EYE, bounds, coverLens, fitScene } from './photo.js';
@@ -129,16 +130,49 @@ export function setStyle(r, v) {
 export function finishAll(white) { S.p.look = white ? 'blanco' : 'textura'; for (const o of S.p.objects) if (!LIGHT_TYPES.has(o.type)) o.white = white; for (const r of S.p.refs) if (r.cat === 'personaje') r.style = S.p.look; commit(); }
 
 // ---------- construir con un LLM ----------
-const shrink = async a => { const b = await createImageBitmap(new Blob([a.bytes], { type: a.mime })), k = Math.min(1, 1280 / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); return { aspect: b.width / b.height, mime: 'image/jpeg', bytes: new Uint8Array(await (await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.88))).arrayBuffer()) }; };
-export async function refBrief(id) { const r = S.p.refs.find(x => x.id === id), a = assets.get(r.asset); if (!a) throw new Error('Falta el archivo de esta imagen. Vuelve a agregarla.'); const image = await shrink(a); return { image, prompt: B.brief(r.cat === 'entorno' ? 'lugar' : 'objeto', { aspect: image.aspect, text: r.note || '' }) }; }
+const jpeg = async (c, aspect) => ({ aspect, mime: 'image/jpeg', bytes: new Uint8Array(await (await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.88))).arrayBuffer()) });
+const shrink = async a => { const b = await createImageBitmap(new Blob([a.bytes], { type: a.mime })), k = Math.min(1, 1280 / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); return c; };
+// Regla de coordenadas: sin ella los modelos se equivocan mucho al medir dónde está cada cosa.
+function ruler(x, y0, w, h) { x.save(); x.font = `${Math.max(10, Math.round(w / 90))}px sans-serif`; x.textBaseline = 'top'; for (let i = 0; i < 10; i++) { const X = (w * i) / 10, Y = y0 + (h * i) / 10, t = '.' + i; x.fillStyle = 'rgba(255,0,200,.45)'; if (i) { x.fillRect(X, y0, 1, h); x.fillRect(0, Y, w, 1); } x.fillStyle = '#ff00c8'; for (const [a, b] of [[X + 3, y0 + 2], [X + 3, y0 + h * 0.5 + 2], [3, Y + 2], [w * 0.5 + 3, Y + 2]]) x.fillText(t, a, b); } x.restore(); }
+const refAsset = r => { const a = assets.get(r.asset); if (!a) throw new Error('Falta el archivo de esta imagen. Vuelve a agregarla.'); return a; };
+export async function refBrief(id) { const r = S.p.refs.find(x => x.id === id), c = await shrink(refAsset(r)), place = r.cat === 'entorno', aspect = c.width / c.height; if (place) ruler(c.getContext('2d'), 0, c.width, c.height); return { image: await jpeg(c, aspect), prompt: B.brief(place ? 'lugar' : 'objeto', { aspect, text: r.note || '' }) }; }
+// Huella de un elemento recién colocado: si cambia, es que el director lo tocó y la revisión lo respeta.
+const print = o => { let a = 7; for (const c of JSON.stringify([o.p, o.r, o.s, o.size, o.parts, o.body, o.acts, o.keys, o.parent])) a = (Math.imul(a, 31) + c.charCodeAt(0)) | 0; return a; };
+const stamp = (o, it) => { o.it = { box: it.box, pitch: it.pitch, float: it.float, ground: it.ground, wall: it.wall, with: it.with, cut: it.cut, set: it.set, person: it.person || '' }; o.it.sig = print(o); return o; };
+const touched = o => o.type === 'model' || !o.it || o.it.sig !== print(o);
+const builtOf = r => setOf(r, 'blanco').filter(o => o.visible && o.it?.box);
+export const canReview = r => r.cat === 'entorno' && !!r.view && builtOf(r).length > 0;
+const tanOf = (v, a) => (18 / v.lens) * (a >= 1 ? 1 : a);
+// Original arriba y maqueta abajo desde la misma cámara, con cada elemento numerado.
+export async function reviewRef(id) {
+  const r = S.p.refs.find(x => x.id === id), top = await shrink(refAsset(r)), w = top.width, h = top.height, a = w / h, v = r.view, mine = builtOf(r), all = setOf(r, 'blanco').filter(o => o.visible), k = { t: 0, p: [0, v.eye, BACK], look: [0, v.eye + Math.sin(v.pitch) * 8, BACK - Math.cos(v.pitch) * 8], lens: 18 / tanOf(v, a), roll: 0 }, take = makeTake({ name: 'Revisión', keys: [k] });
+  const p = { ...S.p, objects: all }; let f; try { view.stage.sync(p); f = view.stage.snapshot(p, cur().shot, () => cameraAt(p, cur().shot, 0, take, 0, a), 0, w, h, { mode: 'textured' }); } finally { view.stage.sync(S.p); view.need(); }
+  const list = mine.map((o, i) => { const b = B.seenBox(v, a, { size: o.size.map((n, j) => n * o.s[j]), yaw: o.r[1], p: o.p }), q = o.it.box, hidden = b[2] < 0 || b[0] > 1 || b[3] < 0 || b[1] > 1, gap = Math.hypot((b[0] + b[2] - q[0] - q[2]) / 2, (b[1] + b[3] - q[1] - q[3]) / 2), big = ((b[2] - b[0]) * (b[3] - b[1])) / Math.max(1e-4, (q[2] - q[0]) * (q[3] - q[1])); const y = ((((o.r[1] + 180) % 360) + 360) % 360) - 180, faces = Math.abs(y) > 135 ? 'away' : Math.abs(y) < 45 ? 'camera' : y > 0 ? 'right' : 'left'; return { id: i + 1, name: o.name, yaw: Math.round(y), ...(B.isNature(o) || o.it.ground ? {} : { faces }), box: b.map(n => +clamp(n, 0, 1).toFixed(2)), ...(hidden ? { hidden: true } : !o.it.cut && (gap > 0.12 || big > 3 || big < 0.3) ? { off: true } : {}), ...(touched(o) ? { locked: true } : {}) }; });
+  const x = f.getContext('2d'); ruler(x, 0, w, h); x.font = `600 ${Math.max(11, Math.round(w / 85))}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; for (const q of list) { if (q.hidden) continue; const X = clamp((q.box[0] + q.box[2]) / 2, 0.02, 0.98) * w, Y = clamp((q.box[1] + q.box[3]) / 2, 0.03, 0.97) * h, t = String(q.id), n = x.measureText(t).width + 8; x.fillStyle = 'rgba(20,24,40,.85)'; x.fillRect(X - n / 2, Y - 9, n, 18); x.fillStyle = '#fff'; x.fillText(t, X, Y + 1); }
+  ruler(top.getContext('2d'), 0, w, h); const both = document.createElement('canvas'); both.width = w; both.height = h * 2; const y = both.getContext('2d'); y.drawImage(top, 0, 0); y.drawImage(f, 0, h); const o = { aspect: a, text: r.note || '' };
+  // single: para asistentes que solo reciben una imagen. Ahí las medidas no son fiables y no se piden.
+  return { image: { ...(await jpeg(top, a)), mas: [await jpeg(f, a)] }, prompt: B.reviewBrief(list, o), single: { image: await jpeg(both, a), prompt: B.reviewBrief(list, { ...o, single: true }) }, ids: mine.map(q => q.id) };
+}
+// Aplica solo lo que la revisión señala. Lo demás no se mueve, y lo que tocó el director tampoco.
+export function applyReview(id, text, ids, single) {
+  const q = B.readReview(B.extractJSON(text), single), r = S.p.refs.find(x => x.id === id), done = { fixed: [], added: [], removed: [] }; if (!r?.view) return done; const mine = ids.map(i => S.p.objects.find(o => o.id === i)), free = o => o && !touched(o), used = o => S.p.objects.some(x => x.parent === o.id || x.lookAt === o.id) || S.p.shots.some(s => s.takes.some(t => t.aim === o.id));
+  const gone = new Set(q.remove.map(i => mine[i - 1]).filter(o => free(o) && !o.it.ground && !used(o)).slice(0, Math.max(1, Math.floor(ids.length / 3)))), kept = mine.filter(o => o && !gone.has(o)), items = kept.map(o => ({ ...o.it, name: o.name, en: o.desc, yaw: o.r[1], size: o.type === 'human' ? undefined : [...o.size], height: o.size[1], parts: o.type === 'build' ? clone(o.parts) : undefined, wear: o.body?.wear || '', person: o.type === 'human' ? o.it.person || 'pie' : undefined, fixed: [...o.p] })), change = new Map();
+  for (const x of q.fix) { const o = mine[x.id - 1], i = kept.indexOf(o); if (i < 0 || !free(o)) continue; const { id: _, ...v } = x; Object.assign(items[i], v); delete items[i].fixed; if (v.parts) { delete items[i].person; items[i].height = v.size[1]; } else if (v.person) { delete items[i].parts; delete items[i].size; if (o.type !== 'human') items[i].height = 1.75; } change.set(i, o); }
+  for (const it of q.add) { const base = it.name; for (let n = 2; items.some(y => y.name === it.name); n++) it.name = `${base} ${n}`; items.push(it); }
+  const out = B.solve({ items, room: r.room }, r.w && r.h ? r.w / r.h : 16 / 9, BACK, r.view).items;
+  for (const [i, o] of change) { const t = toObject(out[i], { scenery: true }); t.id = o.id; stamp(t, out[i]); S.p.objects[S.p.objects.indexOf(o)] = t; done.fixed.push(o.name); }
+  for (const it of out.slice(kept.length)) { const o = stamp(toObject(it, { scenery: true }), it); S.p.objects.push(o); r.sets.blanco.push(o.id); r.objects.push(o.id); done.added.push(o.name); }
+  if (gone.size) { const has = i => S.p.objects.some(o => o.id === i); done.removed = [...gone].map(o => o.name); S.p.objects = S.p.objects.filter(o => !gone.has(o)); r.sets.blanco = r.sets.blanco.filter(has); r.objects = r.objects.filter(has); if (!has(r.placed)) r.placed = r.sets.blanco[0]; if (S.sel?.kind === 'obj' && !has(S.sel.id)) S.sel = null; }
+  commit(); return done;
+}
 function toObject(it, over = {}) {
-  if (it.person) { const h = +(it.height * clamp(it.k || 1, 0.8, 1.2)).toFixed(3); return makeObject('human', { name: it.name, desc: it.en, size: [h / 3, h, h * 0.22], r: [0, it.yaw, 0], acts: it.person === 'pie' ? [] : [{ f: 0, pose: it.person }], white: S.p.look === 'blanco', scenery: true, p: it.p || [0, 0, 0], ...over }); }
-  const o = makeObject('build', { name: it.name, desc: it.en, parts: it.parts, color: it.parts[0].color, isSet: it.set, r: [0, it.yaw, 0], white: true, p: it.p || [0, 0, 0], ...over }); if (it.k && it.k !== 1) B.scaleParts(o.parts, it.k); B.refit(o); return o;
+  if (it.person) { const h = +(it.height * clamp(it.k || 1, 0.8, 1.2)).toFixed(3); return makeObject('human', { name: it.name, desc: it.en, size: [h / 3, h, h * 0.22], r: [0, it.yaw, 0], acts: it.person === 'pie' ? [] : [{ f: 0, pose: it.person }], ...outfit(it.wear), white: S.p.look === 'blanco', scenery: true, p: it.p || [0, 0, 0], ...over }); }
+  const o = makeObject('build', { name: it.name, desc: it.en, parts: it.parts, color: it.parts[0].color, isSet: it.set, r: [it.pitch || 0, it.yaw, 0], white: true, p: it.p || [0, 0, 0], ...(it.shell ? { shell: true, visible: !it.hide } : {}), ...over }); if (it.fit || (it.k && it.k !== 1)) B.scaleParts(o.parts, it.fit || it.k); B.refit(o); return o;
 }
 export function installRef(id, text) {
   const data = B.readScene(B.extractJSON(text)), r = S.p.refs.find(x => x.id === id); if (!r) return []; const place = r.cat === 'entorno';
   if (!place) { const it = data.items.find(i => i.parts) || data.items[0], o = toObject(it, { r: [0, 0, 0], p: freeSpot(), isSet: false }); S.p.objects.push(o); keepSet(r, 'blanco', [o]); r.style = 'blanco'; S.sel = { kind: 'obj', id: o.id }; commit(); return [o]; }
-  const q = B.solve(data, r.w && r.h ? r.w / r.h : 16 / 9), objs = q.items.map(it => toObject(it, { scenery: true })); S.p.objects.push(...objs); keepSet(r, 'blanco', objs); r.style = 'blanco'; S.p.ground = true;
+  const q = B.solve(data, r.w && r.h ? r.w / r.h : 16 / 9), objs = q.items.map(it => stamp(toObject(it, { scenery: true }), it)); r.view = { eye: q.eye, pitch: q.pitch, lens: q.lens }; r.room = data.room; S.p.objects.push(...objs); keepSet(r, 'blanco', objs); r.style = 'blanco'; S.p.ground = !q.items.some(it => it.ground);
   const s = cur().shot, lens = coverLens(q, RATIOS[S.p.aspect]); s.takes = s.takes.filter(t => t.ref !== r.id); s.takes.push(makeTake({ name: 'Desde la foto', ref: r.id, keys: [{ t: 0, ...q.camera, lens, roll: 0 }] })); s.take = s.takes.length - 1; S.sel = null; commit(); return objs;
 }
 export function installText(text) {
@@ -147,6 +181,42 @@ export function installText(text) {
 export const changeBrief = (o, text) => B.brief('cambio', { text, current: { name: o.name, en: o.desc, parts: o.parts } });
 export function installChange(id, text) { const o = S.p.objects.find(x => x.id === id), it = B.readScene(B.extractJSON(text)).items.find(i => i.parts); if (!o || !it) throw new Error('La respuesta no trae piezas.'); o.parts = it.parts; if (it.en) o.desc = it.en; B.refit(o); if (S.piece) S.piece = { i: 0 }; commit(); return o; }
 export const textBrief = text => B.brief('texto', { text });
+
+// ---------- elementos listos ----------
+export function kitObject(id, over = {}, seed = 0) {
+  const k = KIT[id], white = S.p.look === 'blanco', base = { name: k.label, desc: k.en || '', white: white && !LIGHT_TYPES.has(k.type) && k.type !== 'fog' }; if (k.type) return makeObject(k.type, { ...base, ...over });
+  if (k.human) { const { h = 1.75, wear, pose, body, color } = k.human, w = outfit(wear); return makeObject('human', { ...base, size: [h / 3, h, h * 0.22], ...(color ? { color } : {}), acts: pose ? [{ f: 0, pose }] : [], ...w, ...(body || w.body ? { body: { ...body, ...w.body } } : {}), ...over }); }
+  const o = makeObject('build', { ...base, parts: kitParts(id, seed), isSet: !!k.set, ...over }); o.color = o.parts[0].color; B.refit(o); return o;
+}
+// Primer lugar libre alrededor de donde miras, para que nada nazca encima de otra cosa.
+function clearSpot(o, at) {
+  const R = x => (Math.max(x.size[0] * x.s[0], x.size[2] * x.s[2]) / 2) * 0.92, r = R(o), L = S.p.objects.filter(x => x.visible && !x.parent && !isBackdrop(x) && !x.shell && !x.it?.ground && !LIGHT_TYPES.has(x.type) && !['room', 'fog', 'rocks'].includes(x.type) && x.size[1] * x.s[1] > 0.35).map(x => [x.p[0], x.p[2], R(x)]);
+  for (let i = 0; i < 900; i++) { const d = Math.sqrt(i) * Math.max(0.35, r * 0.55), a = i * 2.399963, x = at[0] + Math.cos(a) * d, z = at[2] - Math.sin(a) * d; if (L.every(q => Math.hypot(q[0] - x, q[1] - z) > q[2] + r)) return [+x.toFixed(2), 0, +z.toFixed(2)]; } return at;
+}
+export function addKit(id, count = 1) {
+  const k = KIT[id], at = dropPoint(), wild = k.cat === 'Naturaleza' && !k.type, n0 = S.p.objects.filter(o => o.name.startsWith(k.label)).length, out = [];
+  for (let i = 0; i < count; i++) { const n = n0 + i, o = kitObject(id, n ? { name: `${k.label} ${n + 1}` } : {}, n); if (wild && n) { const v = +(0.82 + ((n * 37) % 41) / 100).toFixed(2); o.s = [v, v, v]; o.r[1] = (n * 67) % 360; } o.p = clearSpot(o, at); if (k.lift) o.p[1] = k.lift + ((n * 5) % 7); if (k.type === 'spot') o.p[1] = 3; if (k.type === 'point') o.p[1] = 2; S.p.objects.push(o); out.push(o); }
+  S.sel = { kind: 'obj', id: out[0].id }; commit(); return out;
+}
+export function startScene(id) {
+  const q = STARTS[id], end = Math.max(...ranges(S.p.shots).map(r => r.end)) - 1, count = {}, objs = q.items.map(([k, x, z, yaw, { k: size, y = 0, go, ...over } = {}], i) => { const n = (count[k] = (count[k] || 0) + 1), o = kitObject(k, n > 1 && !over.name ? { ...over, name: `${KIT[k].label} ${n}` } : over, i); o.p = [x, y, z].map(v => +v.toFixed(2)); o.r = [0, yaw, 0]; if (size) o.s = [size, size, size]; if (go) o.keys = [0, go].map((d, j) => ({ f: j ? end : 0, p: [o.p[0], o.p[1], o.p[2] + d], r: [...o.r], s: [...o.s], ease: 'lineal' })); return o; });
+  S.p.objects.push(...objs); S.p.light = q.light; S.p.ground = q.ground !== false; if (id === 'dialogo') S.p.axis = [objs[0].id, objs[1].id]; const s = cur().shot; s.takes.push(makeTake({ name: q.label, keys: [{ t: 0, ...clone(q.cam), roll: 0 }] })); s.take = s.takes.length - 1; S.sel = null; commit(); return objs;
+}
+
+// ---------- malla 3D para un protagonista ----------
+// La imagen de donde sale: el recorte del fotograma o la foto propia del objeto.
+export async function meshSource(o) {
+  const has = r => r.objects?.includes(o.id) && assets.get(r.asset), r = S.p.refs.find(x => has(x) && x.cat !== 'entorno' && PLACE[x.cat]) || S.p.refs.find(x => has(x) && x.cat === 'entorno' && o.it?.box); if (!r) return null;
+  const a = refAsset(r), b = await createImageBitmap(new Blob([a.bytes], { type: a.mime })), [x0, y0, x1, y1] = r.cat === 'entorno' ? o.it.box : [0, 0, 1, 1], m = r.cat === 'entorno' ? Math.max((x1 - x0) * b.width, (y1 - y0) * b.height) * 0.14 : 0, X = Math.max(0, x0 * b.width - m), Y = Math.max(0, y0 * b.height - m), w = Math.min(b.width, x1 * b.width + m) - X, h = Math.min(b.height, y1 * b.height + m) - Y, k = clamp(1024 / Math.max(w, h), 0.05, 4), c = document.createElement('canvas'); c.width = Math.max(8, Math.round(w * k)); c.height = Math.max(8, Math.round(h * k)); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(b, X, Y, w, h, 0, 0, c.width, c.height); return { canvas: c, small: Math.max(w, h) < 160, ...(await jpeg(c, w / h)) };
+}
+export const canMesh = o => ['build', 'human', 'image'].includes(o.type) && !o.shell && !o.alt && S.p.refs.some(r => r.objects?.includes(o.id) && (r.cat === 'entorno' ? !!o.it?.box : !!PLACE[r.cat]));
+export async function installMesh(id, bytes, job) {
+  const a = await addAsset(bytes, 'model/gltf-binary', 'malla.glb'); let m; try { m = await view.stage.loadModel(a); } catch (e) { assets.delete(a.id); throw new Error(`La malla llegó, pero no se pudo leer. (${e.message})`); }
+  const from = S.p.objects.find(o => o.id === id); if (!from) { assets.delete(a.id); throw new Error('El elemento de esta malla ya no está en el proyecto.'); } if (from.alt) { const old = S.p.objects.find(o => o.id === from.alt); S.p.objects = S.p.objects.filter(o => o !== old); delete from.alt; }
+  const k = from.size[1] / (m.size[1] || 1), o = makeObject('model', { name: from.name, desc: from.desc, color: from.color, asset: a.id, size: m.size.map(v => Math.max(0.001, +(v * k).toFixed(4))), clip: '', white: from.white, isSet: from.isSet, scenery: from.scenery, job, ...(from.it ? { it: clone(from.it) } : {}) }); S.p.objects.push(o); link(from, o); swapObjects(from, o); S.sel = { kind: 'obj', id: o.id }; commit(); return o;
+}
+const link = (a, b) => { a.alt = b.id; b.alt = a.id; for (const r of S.p.refs) { if (r.sets) for (const v of Object.keys(r.sets)) r.sets[v] = r.sets[v].map(i => (i === a.id ? b.id : i)); if (r.placed === a.id) r.placed = b.id; } };
+export function swapAlt(o) { const b = S.p.objects.find(x => x.id === o.alt); if (!b) { delete o.alt; return commit(); } link(o, b); swapObjects(o, b); S.sel = { kind: 'obj', id: b.id }; commit(); }
 
 // ---------- edición de piezas ----------
 export function editPieces(on = !S.piece) { const o = objSel(); if (on && o?.type !== 'build') return toast('Selecciona un volumen hecho de piezas para editarlo.'); S.piece = on ? { i: 0 } : null; S.rig = null; if (on) { S.playing = false; S.gizmo = 'translate'; if (S.view === 'camara') S.view = 'estudio'; focusSel(); } ui(); }

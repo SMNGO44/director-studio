@@ -10,9 +10,9 @@ const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
 async function run(key, id, prompt, image, tell = () => {}) {
   await list(); if (!found[id]) throw new Error(`No encuentro ${NAMES[id] || id} en este equipo.`); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'director-ia-')), img = image && EXT[image.mime] && path.join(dir, 'referencia.' + EXT[image.mime]); if (img) fs.writeFileSync(img, Buffer.from(image.bytes));
-  const out = path.join(dir, 'respuesta.txt'), J = {
-    claude: { args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--tools', '""', '--strict-mcp-config', '--no-session-persistence', '--effort', 'medium'], input: JSON.stringify({ type: 'user', message: { role: 'user', content: [...(img ? [{ type: 'image', source: { type: 'base64', media_type: image.mime, data: Buffer.from(image.bytes).toString('base64') } }] : []), { type: 'text', text: prompt }] } }) + '\n' },
-    codex: { args: ['exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '-c', 'model_reasoning_effort=medium', ...(img ? ['-i', `"${img}"`] : []), '-o', `"${out}"`, '-'], input: prompt },
+  const extra = (image?.mas || []).filter(m => EXT[m.mime]).map((m, i) => { const f = path.join(dir, `referencia${i + 2}.${EXT[m.mime]}`); fs.writeFileSync(f, Buffer.from(m.bytes)); return { ...m, f }; }), out = path.join(dir, 'respuesta.txt'), J = {
+    claude: { args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--tools', '""', '--strict-mcp-config', '--no-session-persistence', '--effort', 'medium'], input: JSON.stringify({ type: 'user', message: { role: 'user', content: [...(img ? [image, ...extra].map(m => ({ type: 'image', source: { type: 'base64', media_type: m.mime, data: Buffer.from(m.bytes).toString('base64') } })) : []), { type: 'text', text: prompt }] } }) + '\n' },
+    codex: { args: ['exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '-c', 'model_reasoning_effort=medium', ...(img ? [img, ...extra.map(m => m.f)].flatMap(f => ['-i', `"${f}"`]) : []), '-o', `"${out}"`, '-'], input: prompt },
     hermes: { args: ['chat', '-Q', '--query-file', '-', '--ignore-rules', '-t', 'vision', '--reasoning', 'medium', '--max-turns', '1', ...(img ? ['--image', `"${img}"`] : [])], input: prompt },
   }[id];
   try {

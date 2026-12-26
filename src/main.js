@@ -10,6 +10,7 @@ import * as TL from './timeline.js';
 import * as U from './ui.js';
 import * as A from './actions.js';
 import { startVideo } from './video.js';
+import * as KIT from './kit.js';
 import * as SK from './skin.js';
 import * as RIG from './rig.js';
 import { btn, check, chips, dialog, h, select, slider, toast } from './dom.js';
@@ -88,5 +89,5 @@ addEventListener('beforeunload', () => { store.flush(); });
 (async () => {
   try { V.init(m => toast(m, 'error')); } catch (e) { document.body.textContent = 'Director necesita WebGL 2. Activa la aceleración por hardware del navegador y vuelve a abrirlo.'; throw e; }
   V.view.stage.assets = assets; TL.mount($('#tl')); if (!(await store.restore())) commit(); requestAnimationFrame(videoLoop); startVideo(U.loadResult);
-  Object.assign(window, { director: { M, C, S, store, V, A, U, assets, stage: V.view.stage, frameOfShot, K: { ...SK, ...RIG } }, renderer: V.view.stage.r });
+  Object.assign(window, { director: { M, C, S, store, V, A, U, assets, stage: V.view.stage, frameOfShot, KIT, K: { ...SK, ...RIG } }, renderer: V.view.stage.r });
 })();

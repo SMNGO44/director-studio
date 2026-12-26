@@ -58,6 +58,12 @@ function crear({ dir, cifrado, hf, avisa = () => {}, ritmo = 10000 }) {
       async espacio(id) { const c = exige('higgsfield'), w = c.espacios.find(x => x.id === id); if (!w) throw new Error('Ese espacio de trabajo no existe.'); await cli(['workspace', 'set', w.id]); guardar('higgsfield', { ...c, espacio: w.id, nombre: w.nombre }); },
       async saldo() { const v = hondo(json(await cli(['account', 'status', '--json'], { plazo: 30000 })), ['credits_exact', 'credits', 'balance']); return Number.isFinite(+v) ? +v : null; },
       desconectar: () => cli(['auth', 'logout'], { plazo: 20000 }).catch(() => {}),
+      // SAM 3D convierte el recorte en una malla. Si el modelo no acepta la descripción, se cotiza sin ella.
+      async prepararMalla(q, di) {
+        const tmp = fs.mkdtempSync(path.join(F.hf, 'envio-')); let id; try { di('Subiendo el recorte'); const f = path.join(tmp, 'recorte.jpg'); fs.writeFileSync(f, q.guia.bytes); const o = await cli(['upload', 'create', f, '--json'], { plazo: 600000 }); id = hondo(json(o), ['id', 'upload_id', 'media_id']) || UUID.exec(o)?.[0]; if (!id) throw new Error('Higgsfield no confirmó la subida.'); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+        const base = ['sam_3_3d', '--image', String(id)], con = [...base, '--prompt', String(q.prompt).replace(/^@/, ' @').slice(0, 200)]; di('Consultando el costo'); let args = con, o; try { o = await cli(['generate', 'cost', ...con, '--json']); } catch (e) { if (e.red || /sesión/.test(e.message)) throw e; args = base; o = await cli(['generate', 'cost', ...base, '--json']); }
+        const v = hondo(json(o), ['credits_exact', 'credits', 'cost']) ?? /([\d.]+)\s*(?:exact\s*)?credits/i.exec(o)?.[1]; return { args, costo: v !== undefined && Number.isFinite(+v) ? { valor: +v, unidad: 'créditos', exacto: true } : null, saldo: await S.higgsfield.saldo().catch(() => null) };
+      },
       // Subir primero permite cotizar exactamente lo que se va a generar, sin crear ningún trabajo.
       async preparar(q, di) {
         const tmp = fs.mkdtempSync(path.join(F.hf, 'envio-')), ids = []; try { for (const [i, m] of [q.guia, ...q.imagenes].entries()) { di(i ? `Subiendo imagen ${i} de ${q.imagenes.length}` : 'Subiendo la guía'); const f = path.join(tmp, m.nombre); fs.writeFileSync(f, m.bytes); const o = await cli(['upload', 'create', f, '--json'], { plazo: 600000 }), id = hondo(json(o), ['id', 'upload_id', 'media_id']) || UUID.exec(o)?.[0]; if (!id) throw new Error('Higgsfield no confirmó la subida.'); ids.push(String(id)); } } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
@@ -66,7 +72,7 @@ function crear({ dir, cifrado, hf, avisa = () => {}, ritmo = 10000 }) {
         di('Consultando el costo'); const o = await cli(['generate', 'cost', ...args, '--json']), v = hondo(json(o), ['credits_exact', 'credits', 'cost']) ?? /([\d.]+)\s*(?:exact\s*)?credits/i.exec(o)?.[1], costo = v !== undefined && Number.isFinite(+v) ? { valor: +v, unidad: 'créditos', exacto: true } : null; return { args, costo, saldo: await S.higgsfield.saldo().catch(() => null) };
       },
       async crear(q, pre) { const o = await cli(['generate', 'create', ...pre.args, '--json'], { plazo: 180000 }), d = json(o), id = [d?.job_ids?.[0], hondo(d, ['job_id', 'id']), Array.isArray(d) ? d[0] : null, UUID.exec(o)?.[0]].find(x => typeof x === 'string' && UUID.test(x)); if (!id) throw Object.assign(new Error('Higgsfield no devolvió el número de trabajo.'), { red: true }); return { remoto: id }; },
-      async mirar(t) { const d = json(await cli(['generate', 'get', t.remoto, '--json'], { plazo: 60000 })), s = String(hondo(d, ['status']) || '').toLowerCase(), url = hondo(d, ['result_url', 'video_url', 'url']); if (/complete|succe|done/.test(s) && url) return { url }; if (/fail|error|cancel|nsfw|reject/.test(s)) return { fallo: hondo(d, ['fail_reason', 'error', 'message']) || (/nsfw/.test(s) ? 'El filtro de contenido lo bloqueó.' : 'Higgsfield no pudo generarlo.') }; return {}; },
+      async mirar(t) { const d = json(await cli(['generate', 'get', t.remoto, '--json'], { plazo: 60000 })), s = String(hondo(d, ['status']) || '').toLowerCase(), url = (t.tipo === 'malla' && /https:\/\/[^"\s]+\.glb[^"\s]*/i.exec(JSON.stringify(d))?.[0]) || hondo(d, ['result_url', 'video_url', 'url']); if (/complete|succe|done/.test(s) && url) return { url }; if (/fail|error|cancel|nsfw|reject/.test(s)) return { fallo: hondo(d, ['fail_reason', 'error', 'message']) || (/nsfw/.test(s) ? 'El filtro de contenido lo bloqueó.' : 'Higgsfield no pudo generarlo.') }; return {}; },
     },
     alibaba: {
       async conectar({ clave, espacio, region = 'singapur' }) {
@@ -98,13 +104,14 @@ function crear({ dir, cifrado, hf, avisa = () => {}, ritmo = 10000 }) {
 
   // ---------- trabajos ----------
   const publico = () => trabajos.map(({ remoto, archivos, ...t }) => t), cambio = () => { escribir(F.trabajos, trabajos); avisa('trabajos', publico()); };
-  async function bajar(t, r) { if (!/^https:\/\//.test(r.url)) throw new Error('El servicio devolvió una dirección no válida.'); const x = await pide(r.url, { headers: r.h, crudo: true, plazo: 600000 }), b = Buffer.from(await x.arrayBuffer()); if (b.length < 1000 || b.toString('latin1', 4, 8) !== 'ftyp') throw new Error('El archivo recibido no es un video MP4.'); fs.writeFileSync(path.join(F.videos, t.id + '.mp4'), b); }
+  const archivo = t => path.join(F.videos, t.id + (t.tipo === 'malla' ? '.glb' : '.mp4'));
+  async function bajar(t, r) { if (!/^https:\/\//.test(r.url)) throw new Error('El servicio devolvió una dirección no válida.'); const x = await pide(r.url, { headers: r.h, crudo: true, plazo: 600000 }), b = Buffer.from(await x.arrayBuffer()); if (t.tipo === 'malla' ? b.length < 100 || b.toString('latin1', 0, 4) !== 'glTF' : b.length < 1000 || b.toString('latin1', 4, 8) !== 'ftyp') throw new Error(t.tipo === 'malla' ? 'El archivo recibido no es un modelo GLB.' : 'El archivo recibido no es un video MP4.'); fs.writeFileSync(archivo(t), b); }
   let ronda = null, vivo = true;
   async function revisar() {
     for (const t of trabajos.filter(x => x.estado === 'generando')) {
       const c = cuenta(t.servicio); let nota = '';
       try { if (!c) nota = `Conecta tu cuenta de ${NOMBRE[t.servicio]} para recuperarlo.`; else { const r = await S[t.servicio].mirar(t, c); if (r.url) { await bajar(t, r); t.estado = 'listo'; } else if (r.fallo) { t.estado = 'fallo'; t.error = limpia(r.fallo); } if (r.avance !== undefined) t.avance = r.avance; if (t.estado !== 'generando') { S[t.servicio].borrar?.(t, c); delete t.archivos; t.fin = Date.now(); } } } catch (e) { nota = `${e.message} Sigo intentando.`; }
-      if (!trabajos.includes(t)) continue; t.nota = nota; cambio(); if (t.estado !== 'generando') avisa('termino', { id: t.id, nombre: t.nombre, estado: t.estado, error: t.error });
+      if (!trabajos.includes(t)) continue; t.nota = nota; cambio(); if (t.estado !== 'generando') avisa('termino', { id: t.id, nombre: t.nombre, estado: t.estado, error: t.error, tipo: t.tipo, objeto: t.objeto });
     }
   }
   function vigilar() { if (ronda || !vivo) return; ronda = (async () => { while (vivo && trabajos.some(t => t.estado === 'generando')) { await espera(ritmo); if (vivo) await revisar(); } })().finally(() => { ronda = null; }); }
@@ -116,16 +123,16 @@ function crear({ dir, cifrado, hf, avisa = () => {}, ritmo = 10000 }) {
     async espacio(id) { await S.higgsfield.espacio(String(id)); },
     async desconectar(id) { await servicio(id).desconectar?.(); guardar(id, null); },
     // Deja el envío listo y dice cuánto cuesta. No genera nada.
-    async preparar(id, q, di = () => {}) { const s = servicio(id), c = exige(id); if (!q.guia?.bytes?.length || !q.prompt) throw new Error('Falta la guía o el prompt.'); const pre = await s.preparar(q, di, c), ficha = randomUUID(); listos.set(ficha, { id, q, pre }); return { ficha, costo: pre.costo, saldo: pre.saldo }; },
+    async preparar(id, q, di = () => {}) { const s = servicio(id), c = exige(id); if (!q.guia?.bytes?.length || !q.prompt) throw new Error('Falta la guía o el prompt.'); if (q.tipo === 'malla' && !s.prepararMalla) throw new Error(`${NOMBRE[id]} no crea mallas 3D.`); const pre = await (q.tipo === 'malla' ? s.prepararMalla(q, di) : s.preparar(q, di, c)), ficha = randomUUID(); listos.set(ficha, { id, q, pre }); return { ficha, costo: pre.costo, saldo: pre.saldo }; },
     soltar(ficha) { listos.delete(ficha); },
     async generar(ficha, di = () => {}) {
       const L = listos.get(ficha); if (!L) throw new Error('Este envío ya se usó o venció. Prepáralo otra vez.'); listos.delete(ficha); let r; // Una ficha sirve una sola vez: un doble clic no paga dos veces.
       try { r = await S[L.id].crear(L.q, L.pre, di, exige(L.id)); } catch (e) { const duda = (L.id === 'higgsfield' || e.pedido) && (e.red || e.estado >= 500); throw duda ? new Error(`${e.message} No sé si ${NOMBRE[L.id]} recibió el pedido. Revisa tu cuenta antes de repetirlo, para no pagar dos veces.`) : e; }
-      const t = { id: randomUUID(), servicio: L.id, nombre: String(L.q.nombre || 'Video').slice(0, 120), inicio: L.q.inicio || 0, segundos: L.q.segundos, res: L.q.res, costo: L.pre.costo, creado: Date.now(), estado: 'generando', ...r }; trabajos.unshift(t); cambio(); vigilar(); return t.id;
+      const t = { id: randomUUID(), servicio: L.id, nombre: String(L.q.nombre || 'Video').slice(0, 120), inicio: L.q.inicio || 0, segundos: L.q.segundos, res: L.q.res, costo: L.pre.costo, creado: Date.now(), estado: 'generando', ...(L.q.tipo === 'malla' ? { tipo: 'malla', objeto: String(L.q.objeto || ''), nombre: `Malla de ${String(L.q.nombre || 'elemento').slice(0, 100)}` } : {}), ...r }; trabajos.unshift(t); cambio(); vigilar(); return t.id;
     },
     trabajos: publico, vigilar, revisar,
-    video(id) { const t = trabajos.find(x => x.id === id && x.estado === 'listo'); if (!t) throw new Error('Ese video no está disponible.'); return new Uint8Array(fs.readFileSync(path.join(F.videos, t.id + '.mp4'))); },
-    quitar(id) { const t = trabajos.find(x => x.id === id); if (!t) return; trabajos = trabajos.filter(x => x !== t); fs.rmSync(path.join(F.videos, t.id + '.mp4'), { force: true }); cambio(); },
+    video(id) { const t = trabajos.find(x => x.id === id && x.estado === 'listo'); if (!t) throw new Error('Ese video no está disponible.'); return new Uint8Array(fs.readFileSync(archivo(t))); },
+    quitar(id) { const t = trabajos.find(x => x.id === id); if (!t) return; trabajos = trabajos.filter(x => x !== t); fs.rmSync(archivo(t), { force: true }); cambio(); },
     cerrar() { vivo = false; entrando?.kill(); },
   };
 }

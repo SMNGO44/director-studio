@@ -10,6 +10,7 @@ import * as RG from '../src/rig.js';
 import * as BG from '../src/body.js';
 import * as K from '../src/skin.js';
 import * as BD from '../src/build.js';
+import * as KT from '../src/kit.js';
 
 const close = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} ≉ ${b}`);
 const camOf = (p, i, f) => { const r = M.ranges(p.shots)[i]; return C.cameraAt(p, p.shots[i], r.start, M.takeOf(p.shots[i]), f ?? r.start); };
@@ -158,3 +159,44 @@ test('normalize completa archivos viejos y rechaza basura', () => {
   assert.throws(() => M.normalize({})); assert.throws(() => M.normalize({ ...M.makeProject(), version: 9 }));
   const p = M.normalize({ shots: [{ id: 'x', dur: 10 }], objects: [{ type: 'human', id: 'h' }, { type: 'nada' }] }); assert.equal(p.objects.length, 1); assert.equal(p.shots[0].takes.length, 1);
 });
+test('lo que flota queda en el aire, en su sitio de la imagen, y cada copia es un objeto', () => {
+  const lens = 35, aspect = 16 / 9, tanH = 18 / lens, tanV = tanH / aspect, items = [{ name: 'persona', box: [0.2, 0.45, 0.25, 0.8], height: 1.75, person: { pose: 'stand' } }, { name: 'ojo', floating: true, pitch: 20, yaw: 30, box: [0.45, 0.1, 0.65, 0.1 + 0.2 * aspect], parts: [{ shape: 'sphere', sides: 24, size: [20, 20, 20] }] }, { name: 'roca', floating: true, box: [0.7, 0.1, 0.74, 0.17], copies: [[0.8, 0.2, 0.82, 0.235], [0.3, 0.3, 0.32, 0.335]], parts: [{ shape: 'rock', size: [4, 4, 4], seed: 3 }] }];
+  const s = BD.readScene({ camera: { horizon: 0.5, lens }, items }), q = BD.solve(s, aspect), eye = q.items[1], z = 6 - eye.p[2]; assert.equal(q.items.length, 5); assert.deepEqual(q.items.slice(2).map(i => i.name), ['roca', 'roca 2', 'roca 3']); assert.equal(new Set(q.items.slice(2).map(i => i.parts[0].seed)).size, 3); for (const r of q.items.slice(1)) assert.ok(r.p[1] > 1, `${r.name} ${r.p}`);
+  const a = 20 * Math.PI / 180, y = 30 * Math.PI / 180, c = [eye.p[0] + 10 * Math.sin(a) * Math.sin(y), eye.p[1] + 10 * Math.cos(a), eye.p[2] + 10 * Math.sin(a) * Math.cos(y)], d = 6 - c[2]; close(c[0] / d / tanH / 2 + 0.5, 0.55, 0.01); close(0.5 - (c[1] - q.eye) / d / tanV / 2, 0.1 + 0.1 * aspect, 0.01); assert.ok(z > 50);
+});
+test('una montaña llena su recuadro y conserva fondo', () => {
+  const aspect = 16 / 9, tanH = 18 / 35, tanV = tanH / aspect, q = BD.solve(BD.readScene({ camera: { horizon: 0.5, lens: 35 }, items: [{ name: 'p', box: [0.2, 0.45, 0.25, 0.8], person: {} }, { name: 'm', set: true, box: [0.3, 0.2, 0.7, 0.55], parts: [{ shape: 'ridge', size: [100, 30, 40], seed: 2 }] }] }), aspect), m = q.items[1], z = 6 - m.p[2]; close(m.size[0] * m.fit[0] / z / tanH / 2, 0.4, 0.02); close(0.5 - (m.size[1] * m.fit[1] - q.eye) / z / tanV / 2, 0.2, 0.02); assert.ok(m.size[2] * m.fit[2] > 1);
+});
+test('la misma semilla repite la roca y otra la cambia', () => { const g = seed => [...BD.pieceGeometry(BD.readPart({ shape: 'rock', seed })).attributes.position.array].join(); assert.equal(g(4), g(4)); assert.notEqual(g(4), g(5)); });
+// Proyecta cajas reales con una cámara conocida: la respuesta exacta que daría un modelo perfecto.
+const shootBoxes = (list, { eye, tilt, lens, aspect = 16 / 9 }) => { const t = -tilt * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), tanH = 18 / lens, tanV = tanH / aspect; return list.map(({ name, size: [w, h, d], x, z, yaw = 0, ...o }) => { const a = yaw * Math.PI / 180, P = []; for (const i of [-0.5, 0.5]) for (const j of [-0.5, 0.5]) for (const y of [0, h]) { const X = x + i * w * Math.cos(a) + j * d * Math.sin(a), Z = -z - i * w * Math.sin(a) + j * d * Math.cos(a), Y = y - eye, q = Y * s - Z * c, v = Y * c + Z * s; P.push([(X / q / tanH + 1) / 2, (1 - v / q / tanV) / 2]); } const X = P.map(p => p[0]), Y = P.map(p => p[1]); return { name, yaw, ...o, box: [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)], parts: [{ shape: 'box', size: [w, h, d] }] }; }); };
+const VILLAGE = [['a', [6, 6, 5], -7, 26, 30], ['b', [5, 7, 5], 6, 30, -20], ['c', [2, 4, 2], 0, 38, 0], ['d', [1, 1, 1], 1, 20, 10], ['e', [4.3, 1.4, 1.8], -1, 28, 15], ['f', [0.6, 1.8, 0.6], 3, 23, 0]].map(([name, size, x, z, yaw]) => ({ name, size, x, z, yaw }));
+test('la cámara se recupera a nivel, elevada y casi cenital aunque la pista venga mal', () => {
+  for (const [eye, tilt, lens] of [[1.6, -4, 32], [9, 18, 40], [20, 35, 45], [32, 60, 28]]) { const list = tilt === 60 ? VILLAGE.map(o => ({ ...o, z: o.z - 10 })) : VILLAGE, items = shootBoxes(list, { eye, tilt, lens }), q = BD.solve(BD.readScene({ camera: { tilt: tilt + 9, lens: lens * 1.15 }, items }), 16 / 9); close(-q.pitch * 180 / Math.PI, tilt, 5); assert.ok(Math.abs(Math.log(q.eye / eye)) < 0.3, `${tilt}: altura ${q.eye} y era ${eye}`); q.items.forEach((it, i) => assert.ok(Math.hypot(it.p[0] - list[i].x, 6 - it.p[2] - list[i].z) < list[i].z * 0.25, `${tilt} ${it.name} ${it.p}`)); }
+});
+test('una medida mala no arrastra la cámara', () => { const items = shootBoxes(VILLAGE, { eye: 20, tilt: 35, lens: 45 }); items[3].parts[0].size = [3, 3, 3]; const q = BD.solve(BD.readScene({ camera: { tilt: 30, lens: 45 }, items }), 16 / 9); close(-q.pitch * 180 / Math.PI, 35, 5); });
+test('la base de un diorama queda bajo el suelo y sostiene lo demás', () => {
+  const o = { eye: 20, tilt: 35, lens: 45 }, base = shootBoxes([{ name: 'base', size: [24, 2, 24], x: 0, z: 29 }], { ...o, eye: 22 })[0], q = BD.solve(BD.readScene({ camera: { tilt: 32, lens: 45 }, items: [...shootBoxes(VILLAGE, o), { ...base, ground: true, set: true }] }), 16 / 9), g = q.items.at(-1); close(g.p[1], -2 * g.k, 0.01); close(g.k, 1, 0.2); close(6 - g.p[2], 29, 4); for (const it of q.items.slice(0, -1)) close(it.p[1], 0);
+});
+test('una base cortada por el cuadro nunca tapa la escena', () => {
+  const o = { eye: 20, tilt: 35, lens: 45 }, q = BD.solve(BD.readScene({ camera: { tilt: 32, lens: 45, items: [...shootBoxes(VILLAGE, o), { name: 'base', ground: true, set: true, cropped: true, box: [0, 0.3, 1, 1], parts: [{ shape: 'box', size: [70, 6, 55] }] }] } }), 16 / 9), g = q.items.at(-1); close(g.p[1] + g.height * g.k, 0, 0.02); for (const it of q.items.slice(0, -1)) assert.ok(Math.abs(it.p[0] - g.p[0]) < g.size[0] * g.fit[0] / 2 && Math.abs(it.p[2] - g.p[2]) < g.size[2] * g.fit[2] / 2, it.name);
+});
+test('un interior arma sus muros y cuelga lo que va en ellos', () => {
+  const o = { eye: 1.5, tilt: 0, lens: 24 }, items = shootBoxes([{ name: 'cama', size: [1.6, 0.9, 2], x: 0.5, z: 5 }, { name: 'silla', size: [0.5, 0.9, 0.5], x: -1.2, z: 3.5 }, { name: 'mesa', size: [1.2, 0.75, 0.8], x: 1.5, z: 3.4 }], o), wall = shootBoxes([{ name: 'm', size: [5, 2.7, 0.001], x: 0, z: 6 }], o)[0].box, pic = shootBoxes([{ name: 'p', size: [1, 0.8, 0.001], x: 0, z: 6 }], { ...o, eye: 0.2 })[0].box;
+  const q = BD.solve(BD.readScene({ camera: { tilt: 0, lens: 24 }, room: { back: wall }, items: [...items, { name: 'cuadro', wall: 'back', box: pic, parts: [{ shape: 'box', size: [1, 0.8, 0.05] }] }] }), 16 / 9), by = n => q.items.find(i => i.name === n); close(6 - by('Muro del fondo').p[2], 6, 0.7); close(by('Muro del fondo').size[0], 5, 0.6); assert.ok(by('Muro izquierdo') && by('Muro derecho') && by('Techo')); close(by('cuadro').p[1], 1.3, 0.25); close(by('cuadro').p[2], by('Muro del fondo').p[2], 0.3);
+});
+const REF = { eye: 1.6, pitch: 0, lens: 35 };
+test('algo enorme y lejano se acerca sin cambiar cómo se ve', () => {
+  const box = [0.4, 0.1, 0.5, 0.1 + 0.1 * 16 / 9], it = h => BD.solve(BD.readScene({ items: [{ name: 'ojo', kit: 'ojo', height: h, floating: true, box }] }), 16 / 9, 6, REF).items[0], a = it(20), b = it(900); assert.ok(6 - b.p[2] < 150); const ang = o => [(o.p[1] - 1.6) / (6 - o.p[2]), o.size[1] * o.k / (6 - o.p[2])]; ang(a).forEach((v, i) => close(v, ang(b)[i], 0.01));
+});
+test('un témpano conserva su parte hundida bajo el suelo', () => { const it = BD.readScene({ items: [{ name: 't', parts: [{ shape: 'rock', size: [6, 4, 5], at: [0, 1, 0] }] }] }).items[0]; close(it.parts[0].p[1], 1); close(it.height, 3, 0.01); });
+test('todo el catálogo se construye, apoya en el suelo y tiene tamaño real', () => {
+  for (const k of Object.values(KT.KIT)) { if (!k.parts) { assert.ok(k.type ? M.TYPES[k.type] : k.human, k.id); continue; } const P = KT.kitParts(k.id), b = BD.partsBox(P), h = b.max.y - Math.max(0, b.min.y); assert.ok(P.length && P.length < 400, k.id); assert.ok(h > 0.1 && h < 100, `${k.id} ${h}`); assert.ok(b.min.y > -1.5 && b.min.y < 0.05, `${k.id} base ${b.min.y}`); for (const q of P) assert.ok(BD.pieceGeometry(q).attributes.position.array.every(Number.isFinite), k.id); }
+  for (const s of Object.values(KT.STARTS)) for (const i of s.items) assert.ok(KT.KIT[i[0]], i[0]);
+});
+test('buscar en el catálogo ignora tildes y acepta sinónimos', () => { assert.equal(KT.findKit('automovil')[0].id, 'auto'); assert.ok(KT.findKit('coche').some(k => k.id === 'auto')); assert.equal(KT.findKit('zzz').length, 0); });
+test('la revisión lee solo cambios válidos', () => {
+  const q = BD.readReview({ fix: [{ id: 2, yaw: 30 }, { id: 3 }, { id: 'x', yaw: 1 }, { id: 4, kit: 'bote', box: [0.1, 0.2, 0.3, 0.4] }], add: [{ name: 'a', kit: 'pino', box: [0, 0, 0.1, 0.4] }, { name: 'sin lugar', kit: 'pino' }], remove: [5, 'no'] }); assert.deepEqual(q.fix.map(x => x.id), [2, 4]); assert.ok(q.fix[1].parts.length > 5); assert.deepEqual(q.add.map(x => x.name), ['a']); assert.deepEqual(q.remove, [5]);
+  const one = BD.readReview({ fix: [{ id: 4, yaw: 5, box: [0, 0, 1, 1] }], add: [{ name: 'a', kit: 'pino', box: [0, 0, 0.1, 0.4] }] }, true); assert.equal(one.fix[0].box, undefined); assert.equal(one.add.length, 0); assert.throws(() => BD.readReview({ items: [] }), /revisión/);
+});
+test('un elemento fijo no se mueve al resolver de nuevo', () => { const q = BD.solve({ items: [{ ...BD.readScene({ items: [{ name: 'a', kit: 'casa', box: [0.1, 0.4, 0.4, 0.7] }] }).items[0], fixed: [9, 0, -9] }] }, 16 / 9, 6, REF); assert.deepEqual(q.items[0].p, [9, 0, -9]); assert.equal(q.items[0].k, 1); });

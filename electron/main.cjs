@@ -15,7 +15,7 @@ let video; const VIDEO = ['cuentas', 'conectar', 'cancelarEntrada', 'espacio', '
 const manda = (tipo, dato) => { if (win && !win.isDestroyed()) win.webContents.send('video:aviso', tipo, dato); };
 ipcMain.handle('video', async (e, accion, ...a) => { mine(e); if (!VIDEO.includes(accion)) return { error: 'Acción desconocida' }; try { return { valor: await video[accion](...a, ...(accion === 'preparar' || accion === 'generar' ? [t => manda('paso', t)] : [])) }; } catch (x) { return { error: x.message }; } });
 function iniciarVideo() {
-  const avisa = (tipo, d) => { manda(tipo, d); if (tipo === 'termino' && win && !win.isFocused() && Notification.isSupported()) new Notification({ title: d.estado === 'listo' ? 'Tu video está listo' : 'El video no se pudo generar', body: d.nombre }).show(); };
+  const avisa = (tipo, d) => { manda(tipo, d); if (tipo === 'termino' && win && !win.isFocused() && Notification.isSupported()) new Notification({ title: d.tipo === 'malla' ? (d.estado === 'listo' ? 'Tu malla 3D está lista' : 'La malla 3D no se pudo generar') : d.estado === 'listo' ? 'Tu video está listo' : 'El video no se pudo generar', body: d.nombre }).show(); };
   const hf = path.join(__dirname, '..', 'node_modules', '@higgsfield', 'cli', 'vendor', process.platform === 'win32' ? 'hf.exe' : 'hf');
   video = crear({ dir: path.join(app.getPath('userData'), 'video'), hf: [hf], avisa, cifrado: { hay: () => safeStorage.isEncryptionAvailable(), cifra: t => safeStorage.encryptString(t), descifra: b => safeStorage.decryptString(b) } }); video.vigilar();
 }

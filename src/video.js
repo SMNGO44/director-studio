@@ -5,13 +5,14 @@ import { PROFILES, refsFor, resOf, slug, validate } from './prompt.js';
 import { blocksFor, promptFor, videoRequest } from './export.js';
 import { btn, dialog, field, group, h, row, select, toast } from './dom.js';
 import { setBusy, view } from './viewport.js';
+import { installMesh, meshSource } from './actions.js';
 
 const api = () => window.directorVideo, dinero = c => (c ? (c.unidad === 'USD' ? `US$ ${c.valor.toFixed(2)}` : `${+c.valor.toFixed(2)} ${c.valor === 1 ? 'crédito' : 'créditos'}`) : 'costo no disponible');
 let cuentas = [], trabajos = [], abrir = () => {}, paso = () => {}; const lista = h('div.jobs');
 const cuentaDe = p => cuentas.find(c => c.id === PROFILES[p].cuenta), cargar = async saldo => { if (api()) cuentas = await api().cuentas(saldo).catch(() => cuentas); };
 
 export async function startVideo(open) {
-  abrir = open; if (!api()) return; api().avisos((tipo, d) => { if (tipo === 'trabajos') { trabajos = d; pintar(); } else if (tipo === 'paso') paso(d); else if (tipo === 'termino') toast(d.estado === 'listo' ? `${d.nombre}: el video está listo. Ábrelo en Exportar o en Resultado.` : `${d.nombre}: no se pudo generar. ${d.error || ''}`, d.estado === 'listo' ? '' : 'error'); });
+  abrir = open; if (!api()) return; api().avisos((tipo, d) => { if (tipo === 'trabajos') { trabajos = d; pintar(); if (S.tab === 'escenario' && d.some(t => t.tipo === 'malla')) ui(); } else if (tipo === 'paso') paso(d); else if (tipo === 'termino' && d.tipo === 'malla' && d.estado === 'listo') ponerMalla(d); else if (tipo === 'termino') toast(d.estado === 'listo' ? `${d.nombre}: el video está listo. Ábrelo en Exportar o en Resultado.` : `${d.nombre}: no se pudo generar. ${d.error || ''}`, d.estado === 'listo' ? '' : 'error'); });
   await cargar(); trabajos = await api().trabajos().catch(() => []); pintar(); if (S.tab === 'exportar') ui();
 }
 
@@ -64,10 +65,27 @@ function generateDialog() {
   const d = dialog('Generar video', body, [err, go]); d.addEventListener('close', () => { ab.abort(); fichas.forEach(f => api().soltar(f.ficha)); fichas = []; paso = () => {}; }); d.addEventListener('cancel', x => { if (ocupado) x.preventDefault(); }); uno(); go.focus();
 }
 
+// ---------- mallas 3D ----------
+async function ponerMalla(t) { try { const o = await installMesh(t.objeto, await api().video(t.id), t.id); toast(`La malla de ${o.name} está en la escena. Si quedó girada, corrígela en Rotación.`); } catch (e) { toast(e.message, 'error'); } }
+export const meshState = id => { const t = trabajos.find(x => x.tipo === 'malla' && x.objeto === id); return !t ? '' : t.estado === 'generando' ? t.nota || 'Creando la malla. Puedes seguir trabajando.' : ''; };
+export async function meshDialog(o) {
+  const src = await meshSource(o).catch(() => null); if (!src) return toast('Este elemento no tiene una imagen de donde sacar la malla.', 'error'); if (!api()) return dialog('Crear malla 3D', h('p', {}, 'Esta función necesita la app de escritorio. Ábrela con Director.cmd.'));
+  await cargar(); if (!cuentas.find(c => c.id === 'higgsfield')?.conectada) return connectDialog('higgsfield');
+  src.canvas.className = 'crop'; const err = h('output.bad'), body = h('div', {}, src.canvas, h('p', {}, `Higgsfield convierte este recorte en una malla 3D que reemplaza a ${o.name}. Primero verás el precio.`), src.small && h('p.warn', {}, 'Se ve muy pequeño en la imagen. La malla puede salir pobre: mejor usa una imagen propia del objeto.'), o.type === 'human' && h('p.warn', {}, 'La malla no se articula. Para animar el cuerpo conserva el personaje actual.')); let ficha = null, ocupado = false, cerrado = false;
+  const go = btn('Preparar y ver costo', async () => {
+    ocupado = true; go.disabled = true; err.textContent = ''; const tx = h('p', {}, ficha ? 'Enviando el pedido' : 'Subiendo el recorte'); paso = t => { tx.textContent = t; }; const antes = [...body.childNodes]; body.replaceChildren(h('progress'), tx);
+    try {
+      if (ficha) { const f = ficha; ficha = null; await api().generar(f.ficha); ocupado = false; d.close(); toast('La malla está en camino. Aparecerá sola en la escena.'); return ui(); }
+      const f = await api().preparar('higgsfield', { tipo: 'malla', objeto: o.id, nombre: o.name, prompt: o.desc || o.name, segundos: 0, res: 'GLB', guia: { nombre: 'recorte.jpg', mime: src.mime, bytes: src.bytes } }); if (cerrado) return void api().soltar(f.ficha); ficha = f; const falta = f.costo && f.saldo !== null && f.costo.valor > f.saldo;
+      body.replaceChildren(src.canvas, h('p.cost', {}, f.costo ? dinero(f.costo) : 'Costo no disponible'), h('p', {}, !f.costo ? 'Higgsfield no informó el precio. Consúltalo en tu cuenta antes de seguir.' : f.saldo !== null ? `Tienes ${f.saldo} créditos.` : 'Costo informado por Higgsfield.'), ...(falta ? [h('p.warn', {}, 'No te alcanza el saldo.')] : [])); go.textContent = f.costo ? `Crear por ${dinero(f.costo)}` : 'Crear sin conocer el costo'; go.disabled = !!falta;
+    } catch (e) { err.textContent = e.message; body.replaceChildren(...antes); go.textContent = 'Preparar y ver costo'; go.disabled = false; } finally { ocupado = false; paso = () => {}; }
+  }, { class: 'primary' }), d = dialog(`Malla 3D de ${o.name}`, body, [err, go]); d.addEventListener('close', () => { cerrado = true; if (ficha) api().soltar(ficha.ficha); }); d.addEventListener('cancel', e => { if (ocupado) e.preventDefault(); }); go.focus();
+}
+
 // ---------- videos generados ----------
 const hace = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : new Date(t).toLocaleDateString('es'); };
-async function traer(t) { return new File([await api().video(t.id)], `${slug(t.nombre)}.mp4`, { type: 'video/mp4' }); }
+async function traer(t) { return new File([await api().video(t.id)], slug(t.nombre) + (t.tipo === 'malla' ? '.glb' : '.mp4'), { type: t.tipo === 'malla' ? 'model/gltf-binary' : 'video/mp4' }); }
 function pintar() {
-  lista.replaceChildren(...trabajos.map(t => h('div.job', { class: t.estado }, h('div', {}, h('b', {}, t.nombre), h('small', {}, [({ meta: 'Meta', alibaba: 'Alibaba', higgsfield: 'Higgsfield' })[t.servicio], `${t.segundos} s`, t.res, t.costo && dinero(t.costo), hace(t.creado)].filter(Boolean).join(', ')), h('small', {}, t.estado === 'generando' ? t.nota || `Generando${t.avance ? `, ${Math.round(t.avance)} %` : ''}. Suele tardar varios minutos.` : t.estado === 'fallo' ? t.error : 'Listo')), t.estado === 'listo' && btn('Comparar', async () => { try { abrir(await traer(t), t); } catch (e) { toast(e.message, 'error'); } }, { class: 'primary' }), t.estado === 'listo' && btn('Guardar MP4', async () => { try { const f = await traer(t); download(f, f.name); } catch (e) { toast(e.message, 'error'); } }), t.estado !== 'generando' && btn('Quitar', () => { const d = dialog('Quitar video', h('p', {}, `Se borrará ${t.nombre} de este equipo.`), [btn('Quitar', async () => { d.close(); await api().quitar(t.id); }, { class: 'danger' })]); }, { class: 'mini danger' }))));
+  lista.replaceChildren(...trabajos.map(t => h('div.job', { class: t.estado }, h('div', {}, h('b', {}, t.nombre), h('small', {}, [({ meta: 'Meta', alibaba: 'Alibaba', higgsfield: 'Higgsfield' })[t.servicio], t.tipo !== 'malla' && `${t.segundos} s`, t.res, t.costo && dinero(t.costo), hace(t.creado)].filter(Boolean).join(', ')), h('small', {}, t.estado === 'generando' ? t.nota || `Generando${t.avance ? `, ${Math.round(t.avance)} %` : ''}. Suele tardar varios minutos.` : t.estado === 'fallo' ? t.error : 'Listo')), t.estado === 'listo' && t.tipo === 'malla' && btn('Poner en la escena', () => ponerMalla(t), { class: 'primary' }), t.estado === 'listo' && t.tipo !== 'malla' && btn('Comparar', async () => { try { abrir(await traer(t), t); } catch (e) { toast(e.message, 'error'); } }, { class: 'primary' }), t.estado === 'listo' && btn(t.tipo === 'malla' ? 'Guardar GLB' : 'Guardar MP4', async () => { try { const f = await traer(t); download(f, f.name); } catch (e) { toast(e.message, 'error'); } }), t.estado !== 'generando' && btn('Quitar', () => { const d = dialog(t.tipo === 'malla' ? 'Quitar malla' : 'Quitar video', h('p', {}, `Se borrará ${t.nombre} de este equipo.`), [btn('Quitar', async () => { d.close(); await api().quitar(t.id); }, { class: 'danger' })]); }, { class: 'mini danger' }))));
 }
 export const videoList = () => trabajos.length > 0 && lista;

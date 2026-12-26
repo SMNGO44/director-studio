@@ -15,6 +15,14 @@ La versión de navegador no necesita instalación.
 
 Cada uno guarda su propia copia automática. Para pasar un proyecto de uno a otro usa *Proyecto > Descargar proyecto (.director)*.
 
+## Empezar rápido
+
+En *Escenario*, sin IA y sin gastar cuota:
+
+- **Empezar con una escena:** diálogo, calle, campamento, sala, base polar, espacio, carretera o persecución, con su cámara lista. Aparece cuando el proyecto está vacío.
+- **Agregar al instante:** casi 90 elementos, como personas, vehículos, casas, árboles y muebles. Búscalos por nombre y agrega 1, 5 o 15 por clic.
+- **Equipo de personaje:** traje espacial, casco, mochila o sombrero que siguen al cuerpo cuando lo articulas.
+
 ## Flujo
 
 1. **Referencias.** Agrega las imágenes que definen personajes, lugar y objetos. En cada una elige **Low poly blanco** o **3D texturizado** y pulsa *Crear en 3D*.
@@ -49,7 +57,13 @@ Funciona en la app de escritorio. Cada persona conecta la suya en *Exportar > Co
 
 **Quién construye.** En escritorio, Director usa Claude Code, Codex o Hermes si están instalados, con tu cuenta y tu cuota. También puedes copiar el encargo a cualquier chat y pegar la respuesta. Sin LLM queda el *relieve rápido*. La imagen solo sale de tu equipo si eliges un asistente o la subes tú a un chat; las fotos marcadas como Personaje se procesan siempre en local.
 
-**Piezas.** Cada volumen se compone de cajas, cilindros, conos, arcos y otras formas. Puedes mover, escalar, duplicar, reflejar o borrar cada una, pedir un cambio con palabras, o separar una pieza para animarla, como una puerta o una rueda.
+**Desde un fotograma de otra IA.** *Referencias > Pedir fotograma a una IA* te da un prompt para que la imagen salga fácil de separar. Trae el resultado, marca que define el lugar y pulsa *Crear en 3D*: cada elemento queda por separado, incluso lo que flota. Director deduce la altura, inclinación y lente de la cámara a partir de todos los objetos, así que sirven vistas a nivel, elevadas o de diorama, y los interiores llegan con sus muros (el techo queda oculto en la lista).
+
+**Revisión por objeto.** Al terminar, el asistente compara tu imagen con la maqueta y cambia solo lo que falta, mira hacia otro lado o no se reconoce. Es un segundo pedido y gasta cuota: se apaga con *Revisar al terminar de crear*. Lo que moviste a mano no se toca, y deshacer quita la revisión sin perder la escena. Con Hermes, que recibe una sola imagen, corrige giros y formas, pero no posiciones ni faltantes.
+
+**Malla para un protagonista.** Selecciona un elemento que venga de una imagen y pulsa *Crear malla desde la imagen*. Usa SAM 3D con tu cuenta de Higgsfield, solo en escritorio, y muestra el precio antes de cobrar. La versión anterior queda guardada para volver a ella. La malla no se articula.
+
+**Piezas.** Cada volumen se compone de cajas, cilindros, conos, arcos, rocas, macizos y otras formas. Puedes mover, escalar, duplicar, reflejar o borrar cada una, pedir un cambio con palabras, o separar una pieza para animarla, como una puerta o una rueda.
 
 **Llevarlo a otro programa.** *Proyecto > Exportar escena 3D (GLB)* abre en Blender, en un motor o en un programa propio en C++.
 
@@ -87,10 +101,11 @@ El botón *Atajos* muestra todas las teclas. El método creativo está en [DIREC
 | `node tests/build.mjs respuesta.txt foto.png` | Prueba la creación y la edición de piezas |
 | `node tests/ia.mjs foto.png entorno "Claude Code"` | Construye con el asistente real. Gasta cuota |
 | `node tests/video-app.mjs foto.png` | Recorre conexión, costo y generación con la red simulada. No gasta |
+| `node tests/inicio.mjs foto.png` | Prueba el comienzo rápido, la revisión y la malla. No gasta |
 | `node tests/rig.mjs` | Prueba la articulación con el ratón |
 | `npm start` | Compila y abre la ventana de escritorio |
 
-`src/model.js` define los datos y el muestreo por fotograma. `camera.js`, `analyze.js` y `prompt.js` son lógica pura. `build.js` define el formato de piezas que escriben los LLM y la perspectiva; `electron/ia.cjs` los ejecuta sin herramientas. `electron/video.cjs` contiene los conectores de video y `src/video.js` sus pantallas. `rig.js` es el esqueleto, `body.js` la malla low poly y `skin.js` la viste con la foto. `stage.js` renderiza y `export.js` codifica fotograma a fotograma.
+`src/model.js` define los datos y el muestreo por fotograma. `camera.js`, `analyze.js` y `prompt.js` son lógica pura. `build.js` define el formato de piezas que escriben los LLM y la perspectiva; `electron/ia.cjs` los ejecuta sin herramientas. `electron/video.cjs` contiene los conectores de video y `src/video.js` sus pantallas. `kit.js` es el catálogo de elementos y escenas listas. `rig.js` es el esqueleto, `body.js` la malla low poly y `skin.js` la viste con la foto. `stage.js` renderiza y `export.js` codifica fotograma a fotograma.
 
 ## Licencia
 
